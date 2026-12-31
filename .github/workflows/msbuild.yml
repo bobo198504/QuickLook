@@ -81,9 +81,9 @@ jobs:
       uses: softprops/action-gh-release@v2
       with:
         tag_name: ${{ steps.release_version.outputs.version }}
-        name: QuickLook ${{ steps.release_version.outputs.version }} Fork
+        name: ${{ steps.release_version.outputs.version }}
         body: |
-          Custom QuickLook fork release. See the release tag for the exact source version.
+          Release ${{ steps.release_version.outputs.version }}
         draft: false
         prerelease: false
         files: QuickLook-*.*
