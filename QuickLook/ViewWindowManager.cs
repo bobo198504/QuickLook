@@ -15,13 +15,17 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+using QuickLook.Common.ExtensionMethods;
 using QuickLook.Common.Helpers;
+using QuickLook.Common.NativeMethods;
 using QuickLook.Common.Plugin;
 using QuickLook.Helpers;
 using System;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.ExceptionServices;
+using System.Windows.Interop;
+using System.Windows.Threading;
 
 namespace QuickLook;
 
@@ -30,6 +34,7 @@ public class ViewWindowManager : IDisposable
     private static ViewWindowManager _instance;
 
     private string _invokedPath = string.Empty;
+    private nint _invokedMonitor;
     private ViewerWindow _viewerWindow;
 
     internal ViewWindowManager()
@@ -160,13 +165,19 @@ public class ViewWindowManager : IDisposable
         if (!isDirectory && !ExtensionFilterHelper.IsExtensionAllowed(path))
             return;
 
+        var sourceMonitor = User32.MonitorFromWindow(
+            User32.GetForegroundWindow(), User32.MonitorDefaults.TONEAREST);
+        var recenterOnForegroundMonitor = _viewerWindow.IsVisible
+                                          && _invokedMonitor != IntPtr.Zero
+                                          && sourceMonitor != _invokedMonitor;
+        _invokedMonitor = sourceMonitor;
         _invokedPath = path;
 
         RunFocusMonitor();
 
         var matchedPlugin = PluginManager.GetInstance().FindMatch(path);
 
-        BeginShowNewWindow(path, matchedPlugin);
+        BeginShowNewWindow(path, matchedPlugin, recenterOnForegroundMonitor);
     }
 
     public void InvokePluginPreview(string plugin, string path = null)
@@ -216,11 +227,13 @@ public class ViewWindowManager : IDisposable
         _viewerWindow.ToggleFullscreen();
     }
 
-    private void BeginShowNewWindow(string path, IViewer matchedPlugin)
+    private void BeginShowNewWindow(string path, IViewer matchedPlugin,
+        bool recenterOnForegroundMonitor = false)
     {
         _viewerWindow.UnloadPlugin();
 
-        _viewerWindow.BeginShow(matchedPlugin, path, CurrentPluginFailed);
+        _viewerWindow.BeginShow(
+            matchedPlugin, path, CurrentPluginFailed, recenterOnForegroundMonitor);
     }
 
     private void CurrentPluginFailed(string path, ExceptionDispatchInfo e)
@@ -244,8 +257,9 @@ public class ViewWindowManager : IDisposable
 
     private void InitNewViewerWindow()
     {
-        _viewerWindow = new ViewerWindow();
-        _viewerWindow.Closed += (sender, e) =>
+        var window = new ViewerWindow();
+        _viewerWindow = window;
+        window.Closed += (sender, e) =>
         {
             if (ProcessHelper.IsShuttingDown())
                 return;
@@ -258,6 +272,14 @@ public class ViewWindowManager : IDisposable
             StopFocusMonitor();
             InitNewViewerWindow();
         };
+
+        // Create the hidden HWND while the app is idle. The first space press then only needs
+        // to position and show an already initialized window.
+        window.Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (ReferenceEquals(window, _viewerWindow) && !window.IsVisible)
+                new WindowInteropHelper(window).EnsureHandleSafe();
+        }), DispatcherPriority.ApplicationIdle);
     }
 
     public static ViewWindowManager GetInstance()

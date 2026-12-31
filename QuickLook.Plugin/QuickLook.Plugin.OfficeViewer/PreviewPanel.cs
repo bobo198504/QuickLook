@@ -15,35 +15,71 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+using QuickLook.Common.Helpers;
 using QuickLook.Common.Plugin;
 using System;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Forms.Integration;
+using System.Windows.Threading;
 
 namespace QuickLook.Plugin.OfficeViewer;
 
 public class PreviewPanel : WindowsFormsHost, IDisposable
 {
     private PreviewHandlerHost _control;
+    private bool _disposed;
 
     public new void Dispose()
     {
-        Application.Current.Dispatcher.BeginInvoke(() =>
-        {
-            Child = null;
-            _control?.Dispose();
-            _control = null;
+        if (_disposed)
+            return;
 
-            base.Dispose();
-        });
+        _disposed = true;
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher == null || dispatcher.CheckAccess())
+        {
+            DisposeCore();
+            return;
+        }
+
+        dispatcher.BeginInvoke(new Action(DisposeCore));
     }
 
     public void PreviewFile(string file, ContextObject context)
     {
         _control = new PreviewHandlerHost();
         Child = _control;
-        _control.Open(file);
+
+        // Let the window and busy indicator paint before the Office preview server blocks this thread.
+        Application.Current.Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (_disposed || _control == null)
+                return;
+
+            try
+            {
+                _control.Open(file);
+            }
+            catch (Exception e)
+            {
+                ProcessHelper.WriteLog($"Full Office preview failed: {e}");
+            }
+            finally
+            {
+                if (!_disposed)
+                    context.IsBusy = false;
+            }
+        }), DispatcherPriority.ApplicationIdle);
+    }
+
+    private void DisposeCore()
+    {
+        Child = null;
+        _control?.Dispose();
+        _control = null;
+
+        base.Dispose();
     }
 
     [DllImport("user32.dll")]

@@ -20,8 +20,10 @@ using QuickLook.Common.Plugin;
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using UnblockZoneIdentifier;
 
 namespace QuickLook.Plugin.OfficeViewer;
@@ -37,11 +39,19 @@ public sealed class Plugin : IViewer
     ];
 
     private PreviewPanel _panel;
+    private FastOfficePreviewPanel _fastPanel;
+    private string _preparedFastPath;
 
     public int Priority => -1;
 
     public void Init()
     {
+        if (Application.Current?.Dispatcher is { } dispatcher)
+        {
+            dispatcher.BeginInvoke(
+                new Action(FastOfficePreviewPanel.Prewarm),
+                DispatcherPriority.ApplicationIdle);
+        }
     }
 
     public bool CanHandle(string path)
@@ -51,6 +61,12 @@ public sealed class Plugin : IViewer
 
         if (!Extensions.Any(path.ToLower().EndsWith))
             return false;
+
+        if (SettingHelper.Get("UseFastOfficePreview", true, "QuickLook.Plugin.OfficeViewer")
+            && OfficePreviewReader.GetKind(path) != FastOfficeKind.None)
+        {
+            return true;
+        }
 
         var previewHandler = ShellExRegister.GetPreviewHandlerGUID(Path.GetExtension(path));
         if (previewHandler == Guid.Empty)
@@ -102,10 +118,29 @@ public sealed class Plugin : IViewer
     public void Prepare(string path, ContextObject context)
     {
         context.SetPreferredSizeFit(new Size { Width = 1200, Height = 800 }, 0.8d);
+
+        if (SettingHelper.Get("UseFastOfficePreview", true, "QuickLook.Plugin.OfficeViewer")
+            && OfficePreviewReader.GetKind(path) != FastOfficeKind.None)
+        {
+            ShowFastPreview(path, context);
+        }
     }
 
     public void View(string path, ContextObject context)
     {
+        // The native visual preview only reads the Open XML package as data. It never loads
+        // macros, ActiveX or embedded OLE objects, so Protected View's Office automation
+        // restriction does not apply. Checking this first also lets read-only and downloaded
+        // documents preview without trying to modify their Zone.Identifier stream.
+        if (SettingHelper.Get("UseFastOfficePreview", true, "QuickLook.Plugin.OfficeViewer")
+            && OfficePreviewReader.GetKind(path) != FastOfficeKind.None)
+        {
+            if (_fastPanel == null || _preparedFastPath != path)
+                ShowFastPreview(path, context);
+            context.IsBusy = false;
+            return;
+        }
+
         // MS Office interface does not allow loading of protected view (It's also possible that I haven't found a way)
         // Therefore, we need to predict in advance and then let users choose whether to lift the protection
         if (ZoneIdentifierManager.IsZoneBlocked(path))
@@ -150,9 +185,35 @@ public sealed class Plugin : IViewer
             }
         }
 
+        ShowFullPreview(path, context);
+    }
+
+    private void ShowFastPreview(string path, ContextObject context)
+    {
+        _panel?.Dispose();
+        _panel = null;
+
+        _fastPanel?.Dispose();
+        var content = OfficePreviewReader.Read(path, CancellationToken.None);
+        _fastPanel = new FastOfficePreviewPanel(content);
+        _fastPanel.FullPreviewRequested += (_, _) => ShowFullPreview(path, context);
+        _preparedFastPath = path;
+
+        context.ViewerContent = _fastPanel;
+        context.Title = Path.GetFileName(path);
+        context.IsBusy = false;
+    }
+
+    private void ShowFullPreview(string path, ContextObject context)
+    {
+        _fastPanel?.Dispose();
+        _fastPanel = null;
+        _preparedFastPath = null;
+
         try
         {
             _panel = new PreviewPanel();
+            context.IsBusy = true;
             context.ViewerContent = _panel;
             context.Title = Path.GetFileName(path);
             _panel.PreviewFile(path, context);
@@ -165,13 +226,16 @@ public sealed class Plugin : IViewer
                 VerticalAlignment = VerticalAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Center,
             };
+            context.IsBusy = false;
         }
-
-        context.IsBusy = false;
     }
 
     public void Cleanup()
     {
+        _fastPanel?.Dispose();
+        _fastPanel = null;
+        _preparedFastPath = null;
+
         _panel?.Dispose();
         _panel = null;
     }

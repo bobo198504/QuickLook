@@ -187,8 +187,6 @@ public partial class PdfViewerControl : UserControl, INotifyPropertyChanged, IDi
         _viewRenderFactor = factor;
 
         pagePanel.SetScrollPosition(pos);
-
-        Dispatcher.Delay(500, t => GC.Collect());
     }
 
     private void UpdatePageViewWhenSelectionChanged(object sender, SelectionChangedEventArgs e)

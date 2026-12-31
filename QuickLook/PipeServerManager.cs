@@ -21,6 +21,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.IO.Pipes;
 using System.Security.Principal;
+using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
@@ -55,21 +56,48 @@ public class PipeServerManager : IDisposable
 
         _ = Task.Factory.StartNew(() =>
         {
-            using var reader = new StreamReader(_server);
             Debug.WriteLine("PipeManager: Ready");
 
             while (true)
             {
-                _server.WaitForConnection();
-                var msg = reader.ReadLine();
+                try
+                {
+                    _server.WaitForConnection();
+                    using var reader = new StreamReader(
+                        _server,
+                        Encoding.UTF8,
+                        detectEncodingFromByteOrderMarks: true,
+                        bufferSize: 1024,
+                        leaveOpen: true);
+                    var msg = reader.ReadLine();
 
-                Debug.WriteLine($"PipeManager: {msg}");
+                    Debug.WriteLine($"PipeManager: {msg}");
 
-                // dispatch message
-                if (MessageReceived(msg))
+                    // A client may connect for a readiness check and close without sending a line.
+                    // That must not terminate the resident pipe thread.
+                    if (!string.IsNullOrWhiteSpace(msg) && MessageReceived(msg))
+                        return;
+
+                    _server.Disconnect();
+                }
+                catch (ObjectDisposedException)
+                {
                     return;
+                }
+                catch (IOException e)
+                {
+                    Debug.WriteLine($"PipeManager connection ended: {e}");
 
-                _server.Disconnect();
+                    try
+                    {
+                        if (_server.IsConnected)
+                            _server.Disconnect();
+                    }
+                    catch
+                    {
+                        // The server is being disposed or the client already disconnected.
+                    }
+                }
             }
         }, TaskCreationOptions.LongRunning);
     }
@@ -116,6 +144,9 @@ public class PipeServerManager : IDisposable
 
     private bool MessageReceived(string msg)
     {
+        if (string.IsNullOrWhiteSpace(msg))
+            return false;
+
         var split = msg.Split('|');
         if (split.Length <= 1)
             return false;

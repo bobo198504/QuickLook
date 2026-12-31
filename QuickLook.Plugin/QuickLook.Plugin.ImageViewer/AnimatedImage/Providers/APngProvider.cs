@@ -43,6 +43,9 @@ internal class APngProvider : AnimationProvider
     private int _lastEffectivePreviousPreviousFrameIndex;
     private AnimationProvider _fallbackImageProvider;
 
+    public override bool DecodeFullResolutionFrame =>
+        _fallbackImageProvider?.DecodeFullResolutionFrame ?? true;
+
     public APngProvider(Uri path, MetaProvider meta, ContextObject contextObject) : base(path, meta, contextObject)
     {
         if (!IsAnimatedPng(path.LocalPath))

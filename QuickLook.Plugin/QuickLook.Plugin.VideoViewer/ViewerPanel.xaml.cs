@@ -45,7 +45,9 @@ namespace QuickLook.Plugin.VideoViewer;
 
 public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChanged
 {
-    private readonly ContextObject _context;
+    private static ViewerPanel _spare;
+
+    private ContextObject _context;
     private BitmapSource _coverArt;
     private DispatcherTimer _lyricTimer;
     private LrcLine[] _lyricLines;
@@ -57,7 +59,7 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
     private bool _shouldLoop;
     private bool _useHardwareAcceleration;
 
-    public ViewerPanel(ContextObject context)
+    public ViewerPanel(ContextObject context, bool hasVideo)
     {
         InitializeComponent();
         LoadAndInsertGlassLayer();
@@ -66,6 +68,7 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
         Resources.MergedDictionaries[0].MergedDictionaries.Clear();
 
         _context = context;
+        HasVideo = hasVideo;
 
         mediaElement.MediaUriPlayer.LAVFilterDirectory =
             IntPtr.Size == 8 ? @"LAVFilters-x64\" : @"LAVFilters-x86\";
@@ -109,6 +112,34 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
         };
 
         PreviewMouseWheel += (_, e) => ChangeVolume(e.Delta / 120d * 0.04d);
+    }
+
+    /// <summary>
+    /// Loads WPFMediaKit control templates and player code while QuickLook is idle.
+    /// The spare player has no media source and never shows a window.
+    /// </summary>
+    public static void Prewarm()
+    {
+        try
+        {
+            if (_spare != null)
+                return;
+
+            _spare = new ViewerPanel(new ContextObject(), false);
+        }
+        catch
+        {
+            // Prewarming is opportunistic.
+        }
+    }
+
+    public static ViewerPanel Rent(ContextObject context, bool hasVideo)
+    {
+        var panel = _spare ?? new ViewerPanel(context, hasVideo);
+        _spare = null;
+        panel._context = context;
+        panel.HasVideo = hasVideo;
+        return panel;
     }
 
     private partial void LoadAndInsertGlassLayer();
@@ -163,7 +194,6 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
         private set
         {
             if (ReferenceEquals(value, _coverArt)) return;
-            if (value == null) return;
             _coverArt = value;
             OnPropertyChanged();
         }
@@ -198,6 +228,51 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
         _midiPlayer = null;
     }
 
+    /// <summary>
+    /// Closes the current graph but keeps the initialized control for the next preview.
+    /// </summary>
+    public void Release()
+    {
+        if (_midiPlayer != null)
+        {
+            Dispose();
+            return;
+        }
+
+        try
+        {
+            _lyricTimer?.Stop();
+            _lyricTimer = null;
+            _lyricLines = null;
+
+            mediaElement?.Close();
+            mediaElement.Source = null;
+
+            CoverArt = null;
+            metaTitle.Text = string.Empty;
+            metaArtists.Text = string.Empty;
+            metaAlbum.Text = string.Empty;
+            metaLyric.Text = null;
+            metaArtists.Visibility = Visibility.Collapsed;
+            metaAlbum.Visibility = Visibility.Collapsed;
+            metaLyric.Visibility = Visibility.Collapsed;
+            volumeSliderLayer.Visibility = Visibility.Collapsed;
+
+            IsPlaying = false;
+            _context = null;
+
+            if (_spare == null)
+                _spare = this;
+            else
+                Dispose();
+        }
+        catch (Exception e)
+        {
+            Debug.WriteLine(e);
+            Dispose();
+        }
+    }
+
     private void Panel_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (e.LeftButton == MouseButtonState.Pressed)
@@ -220,13 +295,17 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
 
         HasVideo = mediaElement.HasVideo;
 
-        _context.IsBusy = false;
+        if (_context != null)
+            _context.IsBusy = false;
     }
 
     private void MediaFailed(object sender, MediaFailedEventArgs e)
     {
         ((MediaUriElement)sender).Dispatcher.BeginInvoke(new Action(() =>
         {
+            if (_context == null)
+                return;
+
             _context.ViewerContent = new TextBlock()
             {
                 Text = e.Exception.ToString(),
@@ -470,7 +549,8 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
             }
         }
 
-        UpdateMeta(path, info);
+        if (!HasVideo)
+            UpdateMeta(path, info);
 
         // detect rotation
         _ = double.TryParse(info?.Get(StreamKind.Video, 0, "Rotation"), out var rotation);
@@ -485,6 +565,10 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
         LinearVolume = Math.Max(0d, Math.Min(1d, SettingHelper.Get("VolumeDouble", 1d, "QuickLook.Plugin.VideoViewer")));
 
         mediaElement.Play();
+
+        // The reused panel is already visible. Decoder startup or the first video frame must not
+        // keep presenting the whole preview window as an unloaded popup.
+        _context.IsBusy = false;
     }
 
     [NotifyPropertyChangedInvocator]

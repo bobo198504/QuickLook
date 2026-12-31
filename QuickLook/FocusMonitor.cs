@@ -15,6 +15,10 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+using QuickLook.Common.NativeMethods;
+using QuickLook.Helpers;
+using System;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -33,6 +37,17 @@ internal class FocusMonitor
 
         IsRunning = true;
 
+        ArkeBridge arke = null;
+        try
+        {
+            // The bridge owns a message-only window, so create it on this UI thread.
+            arke = ArkeBridge.GetInstance();
+        }
+        catch (Exception e)
+        {
+            Debug.WriteLine($"Unable to initialize Arke integration: {e}");
+        }
+
         new Task(() =>
         {
             var last = string.Empty;
@@ -41,11 +56,29 @@ internal class FocusMonitor
             {
                 Thread.Sleep(500);
 
-                if (NativeMethods.QuickLook.GetFocusedWindowType() ==
-                    NativeMethods.QuickLook.FocusedWindowType.Invalid)
+                var focus = NativeMethods.QuickLook.GetFocusedWindowType();
+                var foreground = User32.GetForegroundWindow();
+                string path;
+
+                if (focus == NativeMethods.QuickLook.FocusedWindowType.Invalid)
+                {
+                    if (arke?.TryGetSelection(foreground, out var arkePath) == true)
+                    {
+                        path = arkePath;
+                    }
+                    else
+                    {
+                        continue;
+                    }
+                }
+                else
+                {
+                    path = NativeMethods.QuickLook.GetCurrentSelection();
+                }
+
+                if (string.IsNullOrWhiteSpace(path))
                     continue;
 
-                var path = NativeMethods.QuickLook.GetCurrentSelection();
                 if (IsRunning && last != path)
                 {
                     last = path;

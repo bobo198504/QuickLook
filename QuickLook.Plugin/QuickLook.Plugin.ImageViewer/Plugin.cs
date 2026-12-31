@@ -25,8 +25,11 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Threading;
 
 namespace QuickLook.Plugin.ImageViewer;
 
@@ -120,6 +123,27 @@ public sealed partial class Plugin : IViewer, IMoreMenu
         AnimatedImage.AnimatedImage.Providers.Add(
             new KeyValuePair<string[], Type>(["*"],
                 typeof(ImageMagickProvider)));
+
+        if (Application.Current?.Dispatcher is { } dispatcher)
+        {
+            dispatcher.BeginInvoke(
+                new Action(ImagePanel.Prewarm),
+                DispatcherPriority.ApplicationIdle);
+        }
+        _ = Task.Run(PrewarmDecoders);
+    }
+
+    private static void PrewarmDecoders()
+    {
+        try
+        {
+            var metadata = new MetaProvider(Assembly.GetExecutingAssembly().Location);
+            _ = metadata.GetSize();
+        }
+        catch
+        {
+            // Loading the native metadata/decoder libraries is the useful part of prewarming.
+        }
     }
 
     public bool CanHandle(string path)

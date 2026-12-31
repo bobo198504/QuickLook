@@ -155,7 +155,7 @@ public partial class ViewerWindow
         }
     }
 
-    private void PositionWindow(Size size)
+    private void PositionWindow(Size size, bool recenterOnForegroundMonitor = false)
     {
         // If the window is now maximized, do not move it
         if (WindowState == WindowState.Maximized)
@@ -163,7 +163,9 @@ public partial class ViewerWindow
 
         size = new Size(Math.Max(MinWidth, size.Width), Math.Max(MinHeight, size.Height));
 
-        var newRect = IsLoaded ? ResizeAndCentreExistingWindow(size) : ResizeAndCentreNewWindow(size);
+        var newRect = IsLoaded && !recenterOnForegroundMonitor
+            ? ResizeAndCentreExistingWindow(size)
+            : ResizeAndCentreNewWindow(size);
 
         this.MoveWindow(newRect.Left, newRect.Top, newRect.Width, newRect.Height);
     }
@@ -273,7 +275,8 @@ public partial class ViewerWindow
     }
 
     internal void BeginShow(IViewer matchedPlugin, string path,
-        Action<string, ExceptionDispatchInfo> exceptionHandler)
+        Action<string, ExceptionDispatchInfo> exceptionHandler,
+        bool recenterOnForegroundMonitor = false)
     {
         _path = path;
         Plugin = matchedPlugin;
@@ -307,10 +310,8 @@ public partial class ViewerWindow
             return;
         }
 
-        SetOpenWithButtonAndPath();
-
-        // Revert UI changes
-        ContextObject.IsBusy = true;
+        // A few fast providers prepare complete content in Prepare and can show it on the first frame.
+        ContextObject.IsBusy = ContextObject.ViewerContent == null;
 
         var newHeight = ContextObject.PreferredSize.Height + BorderThickness.Top + BorderThickness.Bottom +
                         (ContextObject.TitlebarOverlap ? 0 : windowCaptionContainer.Height);
@@ -323,21 +324,42 @@ public partial class ViewerWindow
         else
             _ignoreNextWindowSizeChange = true;
 
-        PositionWindow(newSize);
+        PositionWindow(newSize, recenterOnForegroundMonitor);
 
         if (!IsVisible)
         {
+            // ShowActivated=False normally preserves the caller's focus. Restore it explicitly
+            // because some third-party file managers deactivate as soon as a topmost window appears,
+            // which prevents them from continuing arrow-key selection and sending Switch messages.
+            var foregroundWindow = User32.GetForegroundWindow();
+            var windowHandle = new WindowInteropHelper(this).Handle;
+            KeystrokeDispatcher.GetInstance().SetActivePreviewWindow(windowHandle);
+
             Dispatcher.BeginInvoke(new Action(() =>
             {
                 this.BringToFront(Topmost);
                 if (SettingHelper.Get("FocusWindowOnOpen", false))
                     Activate();
+                else
+                    RestoreForegroundWindow(foregroundWindow, windowHandle);
             }), DispatcherPriority.Render);
-            if (!SettingHelper.Get("ShowWindowTransition", true, "QuickLook"))
+
+            if (!SettingHelper.Get("FocusWindowOnOpen", false))
+            {
+                // WPF can finish activating a newly shown window after Render. Restore the caller
+                // once more when that startup work has settled.
+                Dispatcher.BeginInvoke(
+                    new Action(() => RestoreForegroundWindow(foregroundWindow, windowHandle)),
+                    DispatcherPriority.ApplicationIdle);
+            }
+            if (!SettingHelper.Get("ShowWindowTransition", false, "QuickLook"))
                 this.ShowWithoutTransition();
             else
                 Show();
         }
+
+        // Registry association lookup is not needed for the first visible frame.
+        Dispatcher.BeginInvoke(SetOpenWithButtonAndPath, DispatcherPriority.Background);
 
         if (_autoReload && File.Exists(path))
         {
@@ -509,8 +531,22 @@ public partial class ViewerWindow
         buttonOpen.ToolTip = string.Format(TranslationHelper.Get("MW_Open"), Path.GetFileName(_path));
     }
 
+    private static void RestoreForegroundWindow(nint foregroundWindow, nint windowHandle)
+    {
+        if (foregroundWindow == IntPtr.Zero
+            || foregroundWindow == windowHandle
+            || !User32.IsWindow(foregroundWindow))
+        {
+            return;
+        }
+
+        User32.SetForegroundWindow(foregroundWindow);
+    }
+
     protected override void OnClosing(CancelEventArgs e)
     {
+        KeystrokeDispatcher.GetInstance().ClearActivePreviewWindow(
+            new WindowInteropHelper(this).Handle);
         UnloadPlugin();
         busyDecorator.Dispose();
 

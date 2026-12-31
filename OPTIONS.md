@@ -110,11 +110,11 @@ Example:
   - `<FocusWindowOnOpen>True</FocusWindowOnOpen>`
 
 ### `<ShowWindowTransition>`
-- Default: `True`
+- Default: `False`
 - Type: `Boolean`
 - Description: Control the window show animation (transition) when the preview window appears. When set to `False`, uses `DWMWA_TRANSITIONS_FORCEDISABLED` to suppress the animation, then restores the default behavior immediately after the window is shown.
 - Example:
-  - `<ShowWindowTransition>False</ShowWindowTransition>` to disable the show animation.
+  - `<ShowWindowTransition>True</ShowWindowTransition>` to enable the show animation.
 
 ### `<DisableAutoUpdateCheck>`
 - Default: `False`
@@ -227,6 +227,13 @@ These keys are also stored in `QuickLook.config`.
   - `<UseHardwareAcceleration>True</UseHardwareAcceleration>`
 
 ## QuickLook.Plugin.OfficeViewer.config options
+
+### `<UseFastOfficePreview>`
+- Default: `True`
+- Type: `Boolean`
+- Description: For Office Open XML files (`.docx`, `.xlsx`, and `.pptx` families), build a bounded visual snapshot without starting Microsoft Office: Word rich text, tables and images; spreadsheet cells, styles, merges and highlights; and slide shapes, pictures and text. Use the "Full Office preview" button when the exact application-rendered layout is needed.
+- Example:
+  - `<UseFastOfficePreview>False</UseFastOfficePreview>`
 
 ### `<CheckPreviewHandler>`
 - Default: `True`

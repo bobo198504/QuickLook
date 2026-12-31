@@ -60,6 +60,7 @@ public sealed class PluginManager
                 var can = false;
                 try
                 {
+#if DEBUG
                     var timer = new Stopwatch();
                     timer.Start();
 
@@ -67,6 +68,9 @@ public sealed class PluginManager
 
                     timer.Stop();
                     Debug.WriteLine($"{plugin.GetType()}: {can}, {timer.ElapsedMilliseconds}ms");
+#else
+                    can = plugin.CanHandle(path);
+#endif
                 }
                 catch (Exception)
                 {

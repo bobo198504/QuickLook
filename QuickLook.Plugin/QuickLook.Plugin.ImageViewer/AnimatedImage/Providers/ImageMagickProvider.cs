@@ -40,6 +40,22 @@ internal class ImageMagickProvider : AnimationProvider
             KeyTime.FromTimeSpan(TimeSpan.Zero)));
     }
 
+    internal static BitmapSource DecodeJpegThumbnail(string path, Size targetSize)
+    {
+        var defines = new JpegReadDefines
+        {
+            Size = new MagickGeometry(
+                (uint)Math.Max(1, (int)Math.Ceiling(targetSize.Width)),
+                (uint)Math.Max(1, (int)Math.Ceiling(targetSize.Height)))
+        };
+        using var image = new MagickImage(path, new MagickReadSettings(defines));
+        image.AutoOrient();
+        var result = image.ToBitmapSourceWithDensity(useDensity: false);
+        ImageHelper.DpiHack(result);
+        result.Freeze();
+        return result;
+    }
+
     public override Task<BitmapSource> GetThumbnail(Size renderSize)
     {
         var fullSize = Meta.GetSize();
@@ -51,19 +67,26 @@ internal class ImageMagickProvider : AnimationProvider
             {
                 using var buffer = new MemoryStream(Meta.GetThumbnail());
                 if (buffer.Length == 0)
-                    return null;
+                    return FastThumbnailProvider.Get(Path.LocalPath, renderSize);
 
-                var img = new BitmapImage();
-                img.BeginInit();
-                img.StreamSource = buffer;
-                img.CacheOption = BitmapCacheOption.OnLoad;
-                img.EndInit();
+                try
+                {
+                    var img = new BitmapImage();
+                    img.BeginInit();
+                    img.StreamSource = buffer;
+                    img.CacheOption = BitmapCacheOption.OnLoad;
+                    img.EndInit();
 
-                var transformed = RotateAndScaleThumbnail(img, orientation, fullSize);
+                    var transformed = RotateAndScaleThumbnail(img, orientation, fullSize);
 
-                ImageHelper.DpiHack(transformed);
-                transformed.Freeze();
-                return transformed;
+                    ImageHelper.DpiHack(transformed);
+                    transformed.Freeze();
+                    return transformed;
+                }
+                catch
+                {
+                    return FastThumbnailProvider.Get(Path.LocalPath, renderSize);
+                }
             }
             catch (Exception e)
             {

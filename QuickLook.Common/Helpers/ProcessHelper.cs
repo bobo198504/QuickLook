@@ -31,8 +31,11 @@ public static class ProcessHelper
 
     public static void PerformAggressiveGC()
     {
-        // delay some time to make sure that all windows are closed
-        Task.Delay(2000).ContinueWith(t => GC.Collect(GC.MaxGeneration));
+        // Let a closed preview's managed graphs become collectible without pausing the UI thread.
+        // Optimized mode lets the runtime skip a collection when it would not reclaim useful memory.
+        Task.Delay(2000).ContinueWith(
+            _ => GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: false, compacting: false),
+            TaskScheduler.Default);
     }
 
     public static bool IsRunningAsUWP()

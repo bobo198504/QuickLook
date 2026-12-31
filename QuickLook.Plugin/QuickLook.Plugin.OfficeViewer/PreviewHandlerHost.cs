@@ -92,7 +92,6 @@ public class PreviewHandlerHost : Control
         {
             Marshal.FinalReleaseComObject(_mCurrentPreviewHandler);
             _mCurrentPreviewHandler = null;
-            GC.Collect();
         }
 
         base.Dispose(disposing);
@@ -153,7 +152,12 @@ public class PreviewHandlerHost : Control
         {
             try
             {
-                _fileStream = File.OpenRead(path);
+                // A preview is read-only, but it must coexist with an editor that has the file open.
+                _fileStream = new FileStream(
+                    path,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete);
                 streamInit.Initialize(new IStreamWrapper(_fileStream), stgmRead);
                 initialized = true;
             }

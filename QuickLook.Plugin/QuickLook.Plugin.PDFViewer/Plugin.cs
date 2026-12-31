@@ -21,8 +21,8 @@ using QuickLook.Common.Plugin;
 using System;
 using System.IO;
 using System.Reflection;
-using System.Runtime.ExceptionServices;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Threading;
 
 namespace QuickLook.Plugin.PDFViewer;
@@ -79,8 +79,8 @@ public sealed class Plugin : IViewer
         _pdfControl = new PdfViewerControl();
         context.ViewerContent = _pdfControl;
 
-        Exception exception = null;
-
+        // Restore the pending busy state and let WPF present the window/busy indicator first.
+        context.IsBusy = true;
         _ = _pdfControl.Dispatcher.BeginInvoke(() =>
         {
             try
@@ -143,12 +143,16 @@ public sealed class Plugin : IViewer
             }
             catch (Exception ex)
             {
-                exception = ex;
+                ProcessHelper.WriteLog($"PDF preview failed: {ex}");
+                context.ViewerContent = new TextBlock
+                {
+                    Text = "The PDF preview could not be loaded.",
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                context.IsBusy = false;
             }
-        }, DispatcherPriority.Loaded).Wait();
-
-        if (exception != null)
-            ExceptionDispatchInfo.Capture(exception).Throw();
+        }, DispatcherPriority.ApplicationIdle);
     }
 
     public void Cleanup()

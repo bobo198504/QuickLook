@@ -38,6 +38,7 @@ internal class KeystrokeDispatcher : IDisposable
     private bool _spaceIsDown;
     private long _spaceHoldTick;
     private long _lastInvalidKeyPressTick;
+    private nint _previewViewerWindow;
 
     private const long HOLD_TO_PREVIEW_DURATION = TimeSpan.TicksPerMillisecond * 750;
     private const long VALID_KEY_PRESS_DELAY = TimeSpan.TicksPerSecond * 1;
@@ -111,6 +112,12 @@ internal class KeystrokeDispatcher : IDisposable
             _isPreviewRequest = NativeMethods.QuickLook.GetFocusedWindowType() !=
                                 NativeMethods.QuickLook.FocusedWindowType.Invalid;
             _isPreviewRequest |= WindowHelper.IsForegroundWindowBelongToSelf();
+
+            // A preview may remain open while focus moves between file managers or the desktop.
+            // Escape is a universal dismiss key, so accept it from any foreground window while
+            // this viewer is visible.
+            _isPreviewRequest |= e.KeyCode == Keys.Escape &&
+                                 _previewViewerWindow != IntPtr.Zero;
         } // else (when isKeyDown is false), _isPreviewRequest retain its current state
 
         // call InvokeRoutine only when user pressed a key in a valid window, or
@@ -190,6 +197,19 @@ internal class KeystrokeDispatcher : IDisposable
 
         _hook.KeyDown += downHandler;
         _hook.KeyUp += upHandler;
+    }
+
+    internal void SetActivePreviewWindow(nint viewerWindow)
+    {
+        _previewViewerWindow = viewerWindow;
+    }
+
+    internal void ClearActivePreviewWindow(nint viewerWindow)
+    {
+        if (_previewViewerWindow != viewerWindow)
+            return;
+
+        _previewViewerWindow = IntPtr.Zero;
     }
 
     private void InstallForegroundWindowHook()

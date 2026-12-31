@@ -99,6 +99,24 @@ public partial class ImagePanel : UserControl, INotifyPropertyChanged, IDisposab
         viewPanel.ManipulationDelta += ViewPanel_ManipulationDelta;
     }
 
+    /// <summary>
+    /// Initializes image panel templates and JIT paths while QuickLook is idle.
+    /// </summary>
+    public static void Prewarm()
+    {
+        try
+        {
+            using var panel = new ImagePanel();
+            panel.Measure(new Size(800, 600));
+            panel.Arrange(new Rect(0, 0, 800, 600));
+            panel.UpdateLayout();
+        }
+        catch
+        {
+            // Prewarming is opportunistic.
+        }
+    }
+
     internal ImagePanel(ContextObject context, MetaProvider meta) : this()
     {
         ContextObject = context;
