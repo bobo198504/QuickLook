@@ -130,4 +130,5 @@ internal static class User32
         return false;
     }
     public const int WM_NCDESTROY = 0x0082;
+    public const int WM_NCHITTEST = 0x0084;
 }
