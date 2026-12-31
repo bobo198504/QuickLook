@@ -57,7 +57,7 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
     private bool _shouldLoop;
     private bool _useHardwareAcceleration;
 
-    public ViewerPanel(ContextObject context)
+    public ViewerPanel(ContextObject context, bool hasVideo = false)
     {
         InitializeComponent();
         LoadAndInsertGlassLayer();
@@ -66,6 +66,7 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
         Resources.MergedDictionaries[0].MergedDictionaries.Clear();
 
         _context = context;
+        HasVideo = hasVideo;
 
         mediaElement.MediaUriPlayer.LAVFilterDirectory =
             IntPtr.Size == 8 ? @"LAVFilters-x64\" : @"LAVFilters-x86\";

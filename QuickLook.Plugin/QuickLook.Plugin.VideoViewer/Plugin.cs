@@ -31,6 +31,7 @@ public sealed class Plugin : IViewer
     private static readonly MediaInfoNative _mediaInfo;
 
     private ViewerPanel _vp;
+    private bool _hasVideo;
 
     public int Priority => -3;
 
@@ -95,6 +96,7 @@ public sealed class Plugin : IViewer
         string videoCodec = _mediaInfo.Get(StreamKind.Video, 0, "Format");
         if (!string.IsNullOrWhiteSpace(videoCodec)) // video
         {
+            _hasVideo = true;
             int.TryParse(_mediaInfo.Get(StreamKind.Video, 0, "Width"), out var width);
             int.TryParse(_mediaInfo.Get(StreamKind.Video, 0, "Height"), out var height);
             double.TryParse(_mediaInfo.Get(StreamKind.Video, 0, "Rotation"), out var rotation);
@@ -120,6 +122,7 @@ public sealed class Plugin : IViewer
         }
         else // audio
         {
+            _hasVideo = false;
             context.PreferredSize = new Size(500, 300);
 
             context.CanResize = false;
@@ -133,7 +136,7 @@ public sealed class Plugin : IViewer
 
     public void View(string path, ContextObject context)
     {
-        _vp = new ViewerPanel(context);
+        _vp = new ViewerPanel(context, _hasVideo);
 
         context.ViewerContent = _vp;
 
