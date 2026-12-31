@@ -67,6 +67,10 @@ jobs:
     - uses: actions/download-artifact@v6
       with:
         name: quicklook-build-files
+
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ github.ref }}
     
     - name: Resolve release version
       id: release_version
@@ -82,10 +86,10 @@ jobs:
       with:
         tag_name: ${{ steps.release_version.outputs.version }}
         name: ${{ steps.release_version.outputs.version }}
-        body: |
-          Release ${{ steps.release_version.outputs.version }}
+        body_path: .github/release-notes/${{ steps.release_version.outputs.version }}.md
         draft: false
         prerelease: false
+        make_latest: true
         files: QuickLook-*.*
         token: ${{ secrets.GITHUB_TOKEN }}
 
