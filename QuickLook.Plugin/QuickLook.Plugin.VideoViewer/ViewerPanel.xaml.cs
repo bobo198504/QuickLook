@@ -505,6 +505,10 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
         LinearVolume = Math.Max(0d, Math.Min(1d, SettingHelper.Get("VolumeDouble", 1d, "QuickLook.Plugin.VideoViewer")));
 
         mediaElement.Play();
+
+        // The control is already constructed and visible. Do not keep the whole preview under
+        // QuickLook's busy overlay while DirectShow builds the graph and decodes the first frame.
+        _context.IsBusy = false;
     }
 
     [NotifyPropertyChangedInvocator]
