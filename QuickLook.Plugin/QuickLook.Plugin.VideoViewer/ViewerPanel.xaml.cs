@@ -32,7 +32,6 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -46,9 +45,7 @@ namespace QuickLook.Plugin.VideoViewer;
 
 public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChanged
 {
-    private static ViewerPanel _spare;
-
-    private ContextObject _context;
+    private readonly ContextObject _context;
     private BitmapSource _coverArt;
     private DispatcherTimer _lyricTimer;
     private LrcLine[] _lyricLines;
@@ -56,15 +53,11 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
 
     private bool _hasVideo;
     private bool _isPlaying;
+    private bool _wasPlaying;
     private bool _shouldLoop;
     private bool _useHardwareAcceleration;
-    private bool _isSeeking;
-    private bool _resumeAfterSeek;
-    private long _lastSeekDispatch;
 
-    private static readonly long SeekDispatchInterval = 50L * Stopwatch.Frequency / 1000L;
-
-    public ViewerPanel(ContextObject context, bool hasVideo)
+    public ViewerPanel(ContextObject context)
     {
         InitializeComponent();
         LoadAndInsertGlassLayer();
@@ -73,7 +66,6 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
         Resources.MergedDictionaries[0].MergedDictionaries.Clear();
 
         _context = context;
-        HasVideo = hasVideo;
 
         mediaElement.MediaUriPlayer.LAVFilterDirectory =
             IntPtr.Size == 8 ? @"LAVFilters-x64\" : @"LAVFilters-x86\";
@@ -106,40 +98,17 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
         buttonMute.Click += (_, _) => volumeSliderLayer.Visibility = Visibility.Visible;
         volumeSliderLayer.MouseDown += (_, _) => volumeSliderLayer.Visibility = Visibility.Collapsed;
 
-        sliderProgress.PreviewMouseLeftButtonDown += SliderProgress_PreviewMouseLeftButtonDown;
-        sliderProgress.PreviewMouseMove += SliderProgress_PreviewMouseMove;
-        sliderProgress.PreviewMouseLeftButtonUp += SliderProgress_PreviewMouseLeftButtonUp;
-        sliderProgress.LostMouseCapture += SliderProgress_LostMouseCapture;
+        sliderProgress.PreviewMouseDown += (_, e) =>
+        {
+            _wasPlaying = mediaElement.IsPlaying;
+            mediaElement.Pause();
+        };
+        sliderProgress.PreviewMouseUp += (_, _) =>
+        {
+            if (_wasPlaying) mediaElement.Play();
+        };
 
         PreviewMouseWheel += (_, e) => ChangeVolume(e.Delta / 120d * 0.04d);
-    }
-
-    /// <summary>
-    /// Loads WPFMediaKit control templates and player code while QuickLook is idle.
-    /// The spare player has no media source and never shows a window.
-    /// </summary>
-    public static void Prewarm()
-    {
-        try
-        {
-            if (_spare != null)
-                return;
-
-            _spare = new ViewerPanel(new ContextObject(), false);
-        }
-        catch
-        {
-            // Prewarming is opportunistic.
-        }
-    }
-
-    public static ViewerPanel Rent(ContextObject context, bool hasVideo)
-    {
-        var panel = _spare ?? new ViewerPanel(context, hasVideo);
-        _spare = null;
-        panel._context = context;
-        panel.HasVideo = hasVideo;
-        return panel;
     }
 
     private partial void LoadAndInsertGlassLayer();
@@ -194,6 +163,7 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
         private set
         {
             if (ReferenceEquals(value, _coverArt)) return;
+            if (value == null) return;
             _coverArt = value;
             OnPropertyChanged();
         }
@@ -228,139 +198,6 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
         _midiPlayer = null;
     }
 
-    /// <summary>
-    /// Closes the current graph but keeps the initialized control for the next preview.
-    /// </summary>
-    public void Release()
-    {
-        if (_midiPlayer != null)
-        {
-            Dispose();
-            return;
-        }
-
-        try
-        {
-            _lyricTimer?.Stop();
-            _lyricTimer = null;
-            _lyricLines = null;
-
-            mediaElement?.Close();
-            mediaElement.Source = null;
-
-            CoverArt = null;
-            metaTitle.Text = string.Empty;
-            metaArtists.Text = string.Empty;
-            metaAlbum.Text = string.Empty;
-            metaLyric.Text = null;
-            metaArtists.Visibility = Visibility.Collapsed;
-            metaAlbum.Visibility = Visibility.Collapsed;
-            metaLyric.Visibility = Visibility.Collapsed;
-            volumeSliderLayer.Visibility = Visibility.Collapsed;
-            _isSeeking = false;
-            _resumeAfterSeek = false;
-            RestoreProgressBinding();
-
-            IsPlaying = false;
-            _context = null;
-
-            if (_spare == null)
-                _spare = this;
-            else
-                Dispose();
-        }
-        catch (Exception e)
-        {
-            Debug.WriteLine(e);
-            Dispose();
-        }
-    }
-
-    private void SliderProgress_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
-    {
-        if (e.LeftButton != MouseButtonState.Pressed
-            || sliderProgress.Maximum <= 0
-            || sliderProgress.ActualWidth <= 0)
-        {
-            return;
-        }
-
-        _isSeeking = true;
-        _resumeAfterSeek = mediaElement.IsPlaying;
-        _lastSeekDispatch = 0;
-
-        // Playback position updates arrive continuously on another dispatcher. Detach the
-        // one-way binding while the user owns the thumb so those updates cannot pull it back.
-        BindingOperations.ClearBinding(sliderProgress, Slider.ValueProperty);
-        if (_resumeAfterSeek)
-            mediaElement.Pause();
-
-        SeekSliderToMouse(e.GetPosition(sliderProgress), force: true);
-    }
-
-    private void SliderProgress_PreviewMouseMove(object sender, MouseEventArgs e)
-    {
-        if (!_isSeeking || e.LeftButton != MouseButtonState.Pressed)
-            return;
-
-        SeekSliderToMouse(e.GetPosition(sliderProgress), force: false);
-    }
-
-    private void SliderProgress_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
-    {
-        if (!_isSeeking)
-            return;
-
-        SeekSliderToMouse(e.GetPosition(sliderProgress), force: true);
-        FinishSeek();
-    }
-
-    private void SliderProgress_LostMouseCapture(object sender, MouseEventArgs e)
-    {
-        if (_isSeeking)
-            FinishSeek();
-    }
-
-    private void SeekSliderToMouse(Point position, bool force)
-    {
-        var width = sliderProgress.ActualWidth;
-        var duration = sliderProgress.Maximum;
-        if (width <= 0 || duration <= 0)
-            return;
-
-        var now = Stopwatch.GetTimestamp();
-        if (!force && now - _lastSeekDispatch < SeekDispatchInterval)
-            return;
-        _lastSeekDispatch = now;
-
-        var ratio = Math.Max(0d, Math.Min(1d, position.X / width));
-        var value = ratio * duration;
-        sliderProgress.Value = value;
-        mediaElement.MediaPosition = (long)Math.Round(value);
-    }
-
-    private void FinishSeek()
-    {
-        _isSeeking = false;
-        var resume = _resumeAfterSeek;
-        _resumeAfterSeek = false;
-        RestoreProgressBinding();
-        if (resume)
-            mediaElement.Play();
-    }
-
-    private void RestoreProgressBinding()
-    {
-        if (sliderProgress == null || mediaElement == null)
-            return;
-
-        sliderProgress.SetBinding(Slider.ValueProperty, new Binding("MediaPosition")
-        {
-            Source = mediaElement,
-            Mode = BindingMode.OneWay
-        });
-    }
-
     private void Panel_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (e.LeftButton == MouseButtonState.Pressed)
@@ -383,17 +220,13 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
 
         HasVideo = mediaElement.HasVideo;
 
-        if (_context != null)
-            _context.IsBusy = false;
+        _context.IsBusy = false;
     }
 
     private void MediaFailed(object sender, MediaFailedEventArgs e)
     {
         ((MediaUriElement)sender).Dispatcher.BeginInvoke(new Action(() =>
         {
-            if (_context == null)
-                return;
-
             _context.ViewerContent = new TextBlock()
             {
                 Text = e.Exception.ToString(),
@@ -637,8 +470,7 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
             }
         }
 
-        if (!HasVideo)
-            UpdateMeta(path, info);
+        UpdateMeta(path, info);
 
         // detect rotation
         _ = double.TryParse(info?.Get(StreamKind.Video, 0, "Rotation"), out var rotation);
@@ -653,10 +485,6 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
         LinearVolume = Math.Max(0d, Math.Min(1d, SettingHelper.Get("VolumeDouble", 1d, "QuickLook.Plugin.VideoViewer")));
 
         mediaElement.Play();
-
-        // The reused panel is already visible. Decoder startup or the first video frame must not
-        // keep presenting the whole preview window as an unloaded popup.
-        _context.IsBusy = false;
     }
 
     [NotifyPropertyChangedInvocator]

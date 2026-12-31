@@ -252,7 +252,7 @@
                         Maximum="{Binding ElementName=mediaElement, Path=MediaDuration}"
                         SmallChange="1"
                         Style="{StaticResource PositionSliderStyle}"
-                        Value="{Binding MediaPosition, ElementName=mediaElement, Mode=OneWay}" />
+                        Value="{Binding MediaPosition, ElementName=mediaElement}" />
             </DockPanel>
         </Grid>
         <Grid x:Name="volumeSliderLayer"
