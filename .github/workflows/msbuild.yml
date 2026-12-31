@@ -1,10 +1,11 @@
-# run a build for the latest version and upload the artifacts to a "latest" pre-release
+# build pull requests and publish tagged fork releases as formal releases
 
 name: build
 
 on:
   push:
-    branches: [ "master" ]
+    tags:
+      - '*.*.*'
   pull_request:
     branches: [ "master" ]
   workflow_dispatch:
@@ -30,7 +31,7 @@ jobs:
       with:
         submodules: recursive
         fetch-depth: 0
-        ref: master
+        ref: ${{ github.ref }}
 
     - name: Add MSBuild to PATH
       uses: microsoft/setup-msbuild@v3
@@ -45,7 +46,7 @@ jobs:
       # See https://docs.microsoft.com/visualstudio/msbuild/msbuild-command-line-reference
       run: msbuild /m /p:BuildInParallel=true /p:Configuration=${{env.BUILD_CONFIGURATION}} ${{env.SOLUTION_FILE_PATH}}
 
-    # upload msi and zip artifacts so the publish job below can download and then update latest release via Linux
+    # upload msi and zip artifacts so the publish job below can attach them to the release
     - uses: actions/upload-artifact@v6
       with:
         name: quicklook-build-files
@@ -55,26 +56,37 @@ jobs:
     # don't run in parallel - wait for build to complete first
     needs: build
     
-    # one of the steps uses container action which is Linux only
     runs-on: ubuntu-latest
     
     permissions: write-all
     
-    # only run this job on push events, not pull_request
-    if: github.event_name == 'push'
+    # only publish tagged pushes, not pull requests or manual builds
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     
     steps:
     - uses: actions/download-artifact@v6
       with:
         name: quicklook-build-files
     
-    - name: Update latest release
-      # see https://github.com/pyTooling/Actions/tree/r6/releaser
-      uses: pyTooling/Actions/releaser@c58169077d7a6289af1885bb0711eb263a57727d # r6
+    - name: Resolve release version
+      id: release_version
+      shell: bash
+      run: |
+        archive=$(find . -maxdepth 1 -name 'QuickLook-*.zip' -print -quit)
+        version="${archive#./QuickLook-}"
+        version="${version%.zip}"
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+
+    - name: Publish formal fork release
+      uses: softprops/action-gh-release@v2
       with:
-        tag: latest
-        rm: true
-        token: ${{ secrets.GITHUB_TOKEN }}
+        tag_name: ${{ steps.release_version.outputs.version }}
+        name: QuickLook ${{ steps.release_version.outputs.version }} Fork
+        body: |
+          Custom QuickLook fork release. See the release tag for the exact source version.
+        draft: false
+        prerelease: false
         files: QuickLook-*.*
+        token: ${{ secrets.GITHUB_TOKEN }}
 
 
