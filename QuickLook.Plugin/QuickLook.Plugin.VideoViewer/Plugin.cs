@@ -22,6 +22,7 @@ using System;
 using System.IO;
 using System.Reflection;
 using System.Windows;
+using System.Windows.Threading;
 
 namespace QuickLook.Plugin.VideoViewer;
 
@@ -48,6 +49,12 @@ public sealed class Plugin : IViewer
 #if false
         QLVRegistry.Register();
 #endif
+        if (Application.Current?.Dispatcher is { } dispatcher)
+        {
+            dispatcher.BeginInvoke(
+                new Action(ViewerPanel.Prewarm),
+                DispatcherPriority.ApplicationIdle);
+        }
     }
 
     public bool CanHandle(string path)

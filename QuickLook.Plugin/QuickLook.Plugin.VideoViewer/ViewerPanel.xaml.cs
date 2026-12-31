@@ -111,6 +111,26 @@ public partial class ViewerPanel : UserControl, IDisposable, INotifyPropertyChan
         PreviewMouseWheel += (_, e) => ChangeVolume(e.Delta / 120d * 0.04d);
     }
 
+    /// <summary>
+    /// Loads WPFMediaKit control templates and JIT paths while QuickLook is idle.
+    /// This instance is discarded; every preview still creates a fresh DirectShow player so
+    /// seeking state cannot leak between files.
+    /// </summary>
+    public static void Prewarm()
+    {
+        try
+        {
+            using var panel = new ViewerPanel(new ContextObject());
+            panel.Measure(new Size(800, 450));
+            panel.Arrange(new Rect(0, 0, 800, 450));
+            panel.UpdateLayout();
+        }
+        catch
+        {
+            // Prewarming is opportunistic; normal construction remains the source of truth.
+        }
+    }
+
     private partial void LoadAndInsertGlassLayer();
 
     public bool HasVideo
